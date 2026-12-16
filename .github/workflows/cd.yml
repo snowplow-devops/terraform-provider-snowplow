@@ -5,8 +5,14 @@ on:
     tags:
     - 'v*'
 
+# GoReleaser only needs to create the GitHub release
+permissions:
+  contents: write
+
 jobs:
   goreleaser:
+    # Holds the signing secrets and requires a reviewer to approve each release
+    environment: release
     strategy:
       matrix:
         go-version: ['1.26']
@@ -16,6 +22,8 @@ jobs:
       -
         name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       -
         name: Unshallow
         run: git fetch --prune --unshallow
@@ -24,28 +32,31 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ matrix.go-version }}
+          # Signed builds must not restore caches written by other workflows
+          cache: false
       -
-        name: Cache go modules
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
+        name: Install GoReleaser
+        working-directory: ${{ runner.temp }}
+        env:
+          # Update both values together, using the hash from the release's checksums.txt
+          GORELEASER_VERSION: v2.20.3
+          GORELEASER_SHA256: a36d5d7d07a5e538e052cef2a9f93f1cd4af493cf5a3712b9177c1ebe360f0e7
+        run: |
+          archive=goreleaser_Linux_x86_64.tar.gz
+          curl -fsSLO --retry 3 "https://github.com/goreleaser/goreleaser/releases/download/${GORELEASER_VERSION}/${archive}"
+          echo "${GORELEASER_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "${archive}" goreleaser
       -
         name: Import GPG key
         id: import_gpg
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
           gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
           passphrase: ${{ secrets.PASSPHRASE }}
       -
         name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@f06c13b6b1a9625abc9e6e439d9c05a8f2190e94 # v7.2.3
-        with:
-          version: latest
-          args: release --clean
-          workdir: ./terraform-provider-snowplow
+        working-directory: ./terraform-provider-snowplow
+        run: '"${RUNNER_TEMP}/goreleaser" release --clean'
         env:
           GPG_FINGERPRINT: ${{ steps.import_gpg.outputs.fingerprint }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
